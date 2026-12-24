@@ -7,6 +7,8 @@ import {
   UserRepository,
   UserSearchResult,
   generateDefaultUsername,
+  AgeGroup,
+  Persona,
 } from "./repository.js";
 
 interface UserRow {
@@ -20,6 +22,10 @@ interface UserRow {
   ai_notes_and_transcripts_enabled: boolean;
   blocked_at: string | null;
   created_at: string;
+  age_group: AgeGroup | null;
+  persona: Persona | null;
+  theme: string | null;
+  font_theme: string | null;
 }
 
 function toUser(row: UserRow): User {
@@ -34,6 +40,10 @@ function toUser(row: UserRow): User {
     aiNotesAndTranscriptsEnabled: row.ai_notes_and_transcripts_enabled,
     blockedAt: row.blocked_at,
     createdAt: row.created_at,
+    ageGroup: row.age_group ?? null,
+    persona: row.persona ?? null,
+    theme: row.theme ?? null,
+    fontTheme: row.font_theme ?? null,
   };
 }
 
@@ -99,6 +109,10 @@ export class PostgresUserRepository implements UserRepository {
          bio = COALESCE($4, bio),
          ai_notes_and_transcripts_enabled = COALESCE($5, ai_notes_and_transcripts_enabled),
          username = COALESCE($6, username),
+         age_group = COALESCE($7, age_group),
+         persona = COALESCE($8, persona),
+         theme = CASE WHEN $9::boolean THEN $10 ELSE theme END,
+         font_theme = CASE WHEN $11::boolean THEN $12 ELSE font_theme END,
          updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -109,6 +123,12 @@ export class PostgresUserRepository implements UserRepository {
         update.bio ?? null,
         update.aiNotesAndTranscriptsEnabled ?? null,
         update.username ?? null,
+        update.ageGroup ?? null,
+        update.persona ?? null,
+        update.theme !== undefined,
+        update.theme ?? null,
+        update.fontTheme !== undefined,
+        update.fontTheme ?? null,
       ],
     );
     return result.rows.length > 0 ? toUser(result.rows[0]) : null;

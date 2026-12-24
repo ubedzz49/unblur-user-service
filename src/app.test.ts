@@ -295,6 +295,39 @@ describe("PATCH /users/me", () => {
     expect(res.json().email).toBe("student@example.com");
   });
 
+  it("saves age group, persona and look, and can put the look back to automatic", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const app = buildApp(new InMemoryOtpStore(), new RecordingEmailSender(), userRepo);
+    const { user } = await userRepo.findOrCreateByIdentifier("look@example.com", true);
+    const headers = { authorization: `Bearer ${signAuthToken(user.id)}` };
+
+    const set = await app.inject({
+      method: "PATCH",
+      url: "/users/me",
+      headers,
+      payload: { ageGroup: "13to17", persona: "student", theme: "spark", fontTheme: "rounded" },
+    });
+    expect(set.statusCode).toBe(200);
+    expect(set.json()).toMatchObject({ ageGroup: "13to17", persona: "student", theme: "spark", fontTheme: "rounded" });
+
+    const other = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { name: "Asha" } });
+    expect(other.json()).toMatchObject({ theme: "spark", ageGroup: "13to17" });
+
+    const auto = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { theme: null, fontTheme: null } });
+    expect(auto.json()).toMatchObject({ theme: null, fontTheme: null, persona: "student" });
+  });
+
+  it("rejects an unknown age group, persona, theme or font", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const app = buildApp(new InMemoryOtpStore(), new RecordingEmailSender(), userRepo);
+    const { user } = await userRepo.findOrCreateByIdentifier("badlook@example.com", true);
+    const headers = { authorization: `Bearer ${signAuthToken(user.id)}` };
+    for (const payload of [{ ageGroup: "toddler" }, { persona: "wizard" }, { theme: "neon" }, { fontTheme: "comic" }]) {
+      const res = await app.inject({ method: "PATCH", url: "/users/me", headers, payload });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it("accepts a photoUrl issued by the photo upload endpoint and rejects any other", async () => {
     const userRepo = new InMemoryUserRepository();
     const app = buildApp(new InMemoryOtpStore(), new RecordingEmailSender(), userRepo);
