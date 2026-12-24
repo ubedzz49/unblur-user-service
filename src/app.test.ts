@@ -291,6 +291,32 @@ describe("PATCH /users/me", () => {
     expect(res.json().email).toBe("student@example.com");
   });
 
+  it("accepts a photoUrl issued by the photo upload endpoint and rejects any other", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const app = buildApp(new InMemoryOtpStore(), new RecordingEmailSender(), userRepo);
+    const { user } = await userRepo.findOrCreateByIdentifier("photo@example.com", true);
+    const headers = { authorization: `Bearer ${signAuthToken(user.id)}` };
+
+    const issued = await app.inject({
+      method: "POST",
+      url: "/users/me/photo-upload-url",
+      headers,
+      payload: { contentType: "image/png" },
+    });
+    const { publicUrl } = issued.json();
+
+    const ok = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { photoUrl: publicUrl } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().photoUrl).toBe(publicUrl);
+
+    for (const photoUrl of ["https://evil.example/pixel.png", 42]) {
+      const bad = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { photoUrl } });
+      expect(bad.statusCode).toBe(400);
+    }
+    const me = await app.inject({ method: "GET", url: "/users/me", headers });
+    expect(me.json().photoUrl).toBe(publicUrl);
+  });
+
   it("rejects with no token", async () => {
     const app = buildApp();
     const res = await app.inject({ method: "PATCH", url: "/users/me", payload: { name: "Asha" } });
