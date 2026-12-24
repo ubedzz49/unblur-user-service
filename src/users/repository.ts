@@ -11,7 +11,23 @@ export interface User {
   aiNotesAndTranscriptsEnabled: boolean;
   blockedAt: string | null;
   createdAt: string;
+  ageGroup: AgeGroup | null;
+  persona: Persona | null;
+  // null: the web app picks one from ageGroup and persona
+  theme: string | null;
+  fontTheme: string | null;
 }
+
+export const AGE_GROUPS = ["under13", "13to17", "18to24", "25plus"] as const;
+export type AgeGroup = (typeof AGE_GROUPS)[number];
+export const PERSONAS = ["student", "professional", "mentor"] as const;
+export type Persona = (typeof PERSONAS)[number];
+// the looks the web app ships; kept here so a typo can't be saved as someone's theme
+export const THEMES = [
+  "playground", "bubblegum", "spark", "focus", "midnight",
+  "ocean", "professional", "forest", "sunset", "contrast",
+] as const;
+export const FONT_THEMES = ["rounded", "friendly", "readable", "clean", "classic", "hyperlegible"] as const;
 
 // what a searchable-dropdown typeahead needs and nothing more -- no email/phone, this is shown
 // to other end users (e.g. picking a GD vote recipient or an admin picking who to notify), not
@@ -29,6 +45,11 @@ export interface ProfileUpdate {
   bio?: string;
   aiNotesAndTranscriptsEnabled?: boolean;
   username?: string;
+  ageGroup?: AgeGroup;
+  persona?: Persona;
+  // undefined leaves it as it is; null goes back to "pick for me"
+  theme?: string | null;
+  fontTheme?: string | null;
 }
 
 // Matches the slugification convention used by src/expertise/repository.ts's slugify() and the
@@ -111,6 +132,10 @@ export class InMemoryUserRepository implements UserRepository {
       photoUrl: null,
       bio: null,
       aiNotesAndTranscriptsEnabled: false,
+      ageGroup: null,
+      persona: null,
+      theme: null,
+      fontTheme: null,
       blockedAt: null,
       createdAt: new Date(0).toISOString(),
     };
@@ -182,6 +207,10 @@ export class InMemoryUserRepository implements UserRepository {
       bio: update.bio ?? user.bio,
       aiNotesAndTranscriptsEnabled: update.aiNotesAndTranscriptsEnabled ?? user.aiNotesAndTranscriptsEnabled,
       username: update.username ?? user.username,
+      ageGroup: update.ageGroup ?? user.ageGroup,
+      persona: update.persona ?? user.persona,
+      theme: update.theme === undefined ? user.theme : update.theme,
+      fontTheme: update.fontTheme === undefined ? user.fontTheme : update.fontTheme,
     };
     if (update.username && update.username.toLowerCase() !== user.username.toLowerCase()) {
       this.idsByUsername.delete(user.username.toLowerCase());
