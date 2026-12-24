@@ -64,3 +64,15 @@ describe("S3PhotoUploadUrlProvider", () => {
     expect(publicUrl.startsWith("https://app.example/unblur-photos/")).toBe(true);
   });
 });
+
+describe("S3PhotoUploadUrlProvider upload URL checksums", () => {
+  it("does not sign a body checksum into the upload URL", async () => {
+    const provider = new S3PhotoUploadUrlProvider({ bucket: "photos", region: "us-east-1", publicBaseUrl: "" });
+    const { uploadUrl } = await provider.createUploadUrl(userId, "image/png");
+    const params = new URL(uploadUrl).searchParams;
+
+    expect(params.has("x-amz-checksum-crc32")).toBe(false);
+    expect(params.has("x-amz-sdk-checksum-algorithm")).toBe(false);
+  });
+});
+
