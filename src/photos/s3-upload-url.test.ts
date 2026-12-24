@@ -76,3 +76,34 @@ describe("S3PhotoUploadUrlProvider upload URL checksums", () => {
   });
 });
 
+describe("S3PhotoUploadUrlProvider.isOwnPhotoUrl", () => {
+  const custom = new S3PhotoUploadUrlProvider({
+    bucket: "photos",
+    region: "us-east-1",
+    endpoint: "http://objectstore:8333",
+    publicBaseUrl: "https://app.example",
+  });
+
+  it("accepts the public URL it issued to the same user", async () => {
+    const { publicUrl } = await custom.createUploadUrl(userId, "image/png");
+    expect(custom.isOwnPhotoUrl(userId, publicUrl)).toBe(true);
+  });
+
+  it("accepts its own AWS S3 URL when no endpoint is set", async () => {
+    const aws = new S3PhotoUploadUrlProvider({ bucket: "photos", region: "us-east-1", publicBaseUrl: "" });
+    const { publicUrl } = await aws.createUploadUrl(userId, "image/jpeg");
+    expect(aws.isOwnPhotoUrl(userId, publicUrl)).toBe(true);
+  });
+
+  it("rejects another user's photo, outside URLs and anything appended to the key", async () => {
+    const { publicUrl } = await custom.createUploadUrl(userId, "image/png");
+    const otherUser = "22222222-2222-2222-2222-222222222222";
+
+    expect(custom.isOwnPhotoUrl(otherUser, publicUrl)).toBe(false);
+    expect(custom.isOwnPhotoUrl(userId, "https://evil.example/tracker.png")).toBe(false);
+    expect(custom.isOwnPhotoUrl(userId, `${publicUrl}?x=1`)).toBe(false);
+    expect(custom.isOwnPhotoUrl(userId, publicUrl.replace(".png", "/../../x.png"))).toBe(false);
+    expect(custom.isOwnPhotoUrl(userId, "javascript:alert(1)")).toBe(false);
+  });
+});
+

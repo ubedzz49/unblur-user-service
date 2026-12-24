@@ -1,7 +1,7 @@
 import bcrypt from "bcrypt";
 import Fastify, { FastifyBaseLogger, FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { OtpStore, InMemoryOtpStore } from "./otp/store.js";
-import { OtpService } from "./otp/service.js";
+import { OtpSendLimitError, OtpService } from "./otp/service.js";
 import { signAuthToken, verifyAuthToken } from "./jwt.js";
 import { EmailSender, RecordingEmailSender } from "./email/sender.js";
 import { UserRepository, InMemoryUserRepository, ProfileUpdate } from "./users/repository.js";
@@ -61,6 +61,10 @@ const BCRYPT_COST_FACTOR = 12;
 // widely-cited practical minimum for password length; short enough not to be user-hostile,
 // long enough to rule out the worst trivially-guessable passwords
 const MIN_PASSWORD_LENGTH = 8;
+// wrong passwords allowed per identifier before login is refused for the rest of the window
+const MAX_LOGIN_FAILURES = 10;
+const LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60;
+const TOO_MANY_OTP_ATTEMPTS = "Too many wrong codes. Request a new code and try again.";
 
 interface SearchUsersQuery {
   q?: string;
@@ -284,7 +288,16 @@ export function buildApp(
     }
 
     const isEmail = EMAIL_PATTERN.test(identifier);
-    const { otp } = await otpService.send(identifier);
+    let otp: string;
+    try {
+      ({ otp } = await otpService.send(identifier));
+    } catch (err) {
+      if (err instanceof OtpSendLimitError) {
+        request.log.warn("otp send rejected: too many codes requested for this identifier");
+        return reply.code(429).send({ error: "Too many codes requested. Try again in an hour." });
+      }
+      throw err;
+    }
 
     if (isEmail) {
       await emailSender.send(
@@ -320,8 +333,12 @@ export function buildApp(
       return reply.code(400).send({ error: "Admin accounts sign in with a password, not a code -- use \"Use a password\" on the login page." });
     }
 
-    const isValid = await otpService.verify(identifier, otp);
-    if (!isValid) {
+    const result = await otpService.verify(identifier, otp);
+    if (result === "too_many_attempts") {
+      request.log.warn("otp verify failed: too many wrong attempts, code discarded");
+      return reply.code(429).send({ error: TOO_MANY_OTP_ATTEMPTS });
+    }
+    if (result !== "valid") {
       request.log.warn("otp verify failed: invalid or expired code");
       return reply.code(401).send({ error: "invalid or expired otp" });
     }
@@ -344,17 +361,23 @@ export function buildApp(
     return reply.send({ token, isNewUser: isNew });
   });
 
-  // NOTE: this endpoint is a brute-force target (attacker-controlled identifier + password,
-  // no lockout) -- it has no rate-limiting because this repo has no rate-limiting
-  // infrastructure to hook into yet. Flagging this rather than silently shipping it: this
-  // needs rate-limiting (e.g. per-identifier and per-IP) before password login becomes a
-  // primary auth path at any real scale.
+  // Brute-force guard: after MAX_LOGIN_FAILURES wrong passwords for one identifier, further
+  // attempts are refused until the window ends. The gateway's per-IP rate limit covers the
+  // other direction (one client trying many identifiers).
   app.post<{ Body: PasswordLoginBody }>("/auth/password/login", async (request, reply) => {
     const { identifier, password } = request.body ?? {};
     if (!identifier || !password) {
       request.log.warn("password login rejected: missing identifier or password");
       return reply.code(400).send({ error: "identifier and password are required" });
     }
+
+    const failuresKey = `login-failures:${identifier}`;
+    const failures = Number((await otpStore.get(failuresKey)) ?? 0);
+    if (failures >= MAX_LOGIN_FAILURES) {
+      request.log.warn("password login rejected: too many failed attempts for this identifier");
+      return reply.code(429).send({ error: "Too many failed attempts. Try again in 15 minutes." });
+    }
+    const recordFailure = () => otpStore.incr(failuresKey, LOGIN_FAILURE_WINDOW_SECONDS);
 
     // real admin accounts (Version 9 RBAC, admin_users table) -- checked before any real-user
     // lookup. An admin username is never email/phone-shaped (enforced at creation time), so it
@@ -365,9 +388,11 @@ export function buildApp(
     if (adminAccount) {
       const adminMatches = await bcrypt.compare(password, adminAccount.passwordHash);
       if (!adminMatches) {
+        await recordFailure();
         request.log.warn("admin password login rejected: invalid credentials");
         return reply.code(401).send({ error: "invalid credentials" });
       }
+      await otpStore.del(failuresKey);
       const token = signAuthToken(adminAccount.id, adminAccount.role, adminAccount.username);
       request.log.info({ adminUserId: adminAccount.id, role: adminAccount.role }, "admin password login succeeded");
       return reply.send({ token, mustResetPassword: false, isAdmin: true });
@@ -380,6 +405,7 @@ export function buildApp(
     const matches = await bcrypt.compare(password, hashToCompare);
 
     if (!record || !record.passwordHash || !matches) {
+      await recordFailure();
       request.log.warn("password login rejected: invalid credentials");
       return reply.code(401).send({ error: "invalid credentials" });
     }
@@ -389,6 +415,7 @@ export function buildApp(
       return reply.code(403).send({ error: "this account has been blocked" });
     }
 
+    await otpStore.del(failuresKey);
     const token = signAuthToken(record.id);
     request.log.info({ userId: record.id }, "password login succeeded");
     return reply.send({ token, mustResetPassword: record.mustResetPassword, isAdmin: false });
@@ -411,6 +438,11 @@ export function buildApp(
     if (!userId) return;
 
     const { name, photoUrl, bio, aiNotesAndTranscriptsEnabled, username } = request.body ?? {};
+
+    if (photoUrl !== undefined && (typeof photoUrl !== "string" || !photoUploadUrlProvider.isOwnPhotoUrl(userId, photoUrl))) {
+      request.log.warn({ userId }, "profile update rejected: photoUrl is not one of this user's uploads");
+      return reply.code(400).send({ error: "photoUrl must be a photo uploaded through /users/me/photo-upload-url" });
+    }
 
     if (username !== undefined) {
       if (!USERNAME_PATTERN.test(username)) {
@@ -510,8 +542,12 @@ export function buildApp(
       return reply.code(409).send({ error: "no email or phone on file to send an otp to" });
     }
 
-    const isValid = await otpService.verify(identifier, otp);
-    if (!isValid) {
+    const result = await otpService.verify(identifier, otp);
+    if (result === "too_many_attempts") {
+      request.log.warn({ userId }, "otp password reset rejected: too many wrong attempts");
+      return reply.code(429).send({ error: TOO_MANY_OTP_ATTEMPTS });
+    }
+    if (result !== "valid") {
       request.log.warn({ userId }, "otp password reset rejected: invalid or expired otp");
       return reply.code(401).send({ error: "invalid or expired otp" });
     }

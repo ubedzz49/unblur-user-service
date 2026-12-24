@@ -122,6 +122,29 @@ describe("OTP auth flow", () => {
   });
 });
 
+describe("OTP brute-force limits", () => {
+  it("returns 429 after too many wrong codes and refuses the right one afterwards", async () => {
+    const app = buildApp();
+    const sendRes = await app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "+915555555555" } });
+    const { otp } = sendRes.json();
+    const wrong = otp === "000000" ? "111111" : "000000";
+    const verify = (code: string) =>
+      app.inject({ method: "POST", url: "/auth/otp/verify", payload: { identifier: "+915555555555", otp: code } });
+
+    for (let i = 0; i < 4; i++) expect((await verify(wrong)).statusCode).toBe(401);
+    expect((await verify(wrong)).statusCode).toBe(429);
+    expect((await verify(otp)).statusCode).toBe(401);
+  });
+
+  it("returns 429 once an identifier has asked for too many codes", async () => {
+    const app = buildApp();
+    const send = () => app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "+914444444444" } });
+    for (let i = 0; i < 5; i++) expect((await send()).statusCode).toBe(200);
+
+    expect((await send()).statusCode).toBe(429);
+  });
+});
+
 describe("OTP via email", () => {
   beforeAll(() => {
     process.env.JWT_SECRET = "test-secret";
@@ -266,6 +289,32 @@ describe("PATCH /users/me", () => {
     expect(res.json().name).toBe("Asha");
     expect(res.json().bio).toBe("Maths tutor");
     expect(res.json().email).toBe("student@example.com");
+  });
+
+  it("accepts a photoUrl issued by the photo upload endpoint and rejects any other", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const app = buildApp(new InMemoryOtpStore(), new RecordingEmailSender(), userRepo);
+    const { user } = await userRepo.findOrCreateByIdentifier("photo@example.com", true);
+    const headers = { authorization: `Bearer ${signAuthToken(user.id)}` };
+
+    const issued = await app.inject({
+      method: "POST",
+      url: "/users/me/photo-upload-url",
+      headers,
+      payload: { contentType: "image/png" },
+    });
+    const { publicUrl } = issued.json();
+
+    const ok = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { photoUrl: publicUrl } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().photoUrl).toBe(publicUrl);
+
+    for (const photoUrl of ["https://evil.example/pixel.png", 42]) {
+      const bad = await app.inject({ method: "PATCH", url: "/users/me", headers, payload: { photoUrl } });
+      expect(bad.statusCode).toBe(400);
+    }
+    const me = await app.inject({ method: "GET", url: "/users/me", headers });
+    expect(me.json().photoUrl).toBe(publicUrl);
   });
 
   it("rejects with no token", async () => {
