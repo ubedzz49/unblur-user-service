@@ -1,6 +1,6 @@
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { buildPhotoKey, PhotoUploadUrl, PhotoUploadUrlProvider } from "./upload-url.js";
+import { buildPhotoKey, isPhotoUrlUnder, PhotoUploadUrl, PhotoUploadUrlProvider } from "./upload-url.js";
 
 const UPLOAD_URL_EXPIRY_SECONDS = 5 * 60;
 
@@ -51,14 +51,23 @@ export class S3PhotoUploadUrlProvider implements PhotoUploadUrlProvider {
     const signedUrl = await getSignedUrl(this.client, command, { expiresIn: UPLOAD_URL_EXPIRY_SECONDS });
 
     if (!this.config.endpoint) {
-      return { uploadUrl: signedUrl, publicUrl: `https://${this.config.bucket}.s3.amazonaws.com/${key}` };
+      return { uploadUrl: signedUrl, publicUrl: `${this.publicPrefix()}/${key}` };
     }
 
     // swap the internal endpoint's origin for the public one, keeping path and signature intact
     const signed = new URL(signedUrl);
     return {
       uploadUrl: `${this.config.publicBaseUrl}${signed.pathname}${signed.search}`,
-      publicUrl: `${this.config.publicBaseUrl}/${this.config.bucket}/${key}`,
+      publicUrl: `${this.publicPrefix()}/${key}`,
     };
+  }
+
+  isOwnPhotoUrl(userId: string, url: string): boolean {
+    return isPhotoUrlUnder(this.publicPrefix(), userId, url);
+  }
+
+  private publicPrefix(): string {
+    if (!this.config.endpoint) return `https://${this.config.bucket}.s3.amazonaws.com`;
+    return `${this.config.publicBaseUrl}/${this.config.bucket}`;
   }
 }
