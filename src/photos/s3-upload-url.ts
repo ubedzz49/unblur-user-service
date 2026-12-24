@@ -4,31 +4,58 @@ import { buildPhotoKey, PhotoUploadUrl, PhotoUploadUrlProvider } from "./upload-
 
 const UPLOAD_URL_EXPIRY_SECONDS = 5 * 60;
 
+export interface PhotoStorageConfig {
+  bucket: string;
+  region: string;
+  // Set for an S3-compatible store (MinIO, R2) instead of AWS S3. URLs are then signed
+  // against this address with path-style keys (http://minio:9000/<bucket>/<key>).
+  endpoint?: string;
+  // Only used with a custom endpoint: what the browser sees in front of the bucket path.
+  // Empty means same-origin relative URLs, with a reverse proxy routing /<bucket>/* to the
+  // store and passing the endpoint's host through so the signature still matches.
+  publicBaseUrl: string;
+}
+
+export function photoStorageConfigFromEnv(env: NodeJS.ProcessEnv = process.env): PhotoStorageConfig {
+  const bucket = env.PHOTO_UPLOAD_BUCKET;
+  if (!bucket) throw new Error("PHOTO_UPLOAD_BUCKET is not set");
+  return {
+    bucket,
+    region: env.AWS_REGION ?? "us-east-1",
+    endpoint: env.PHOTO_UPLOAD_ENDPOINT || undefined,
+    publicBaseUrl: (env.PHOTO_PUBLIC_BASE_URL ?? "").replace(/\/+$/, ""),
+  };
+}
+
 export class S3PhotoUploadUrlProvider implements PhotoUploadUrlProvider {
   private client: S3Client;
-  private bucket: string;
 
-  constructor() {
-    const bucket = process.env.PHOTO_UPLOAD_BUCKET;
-    if (!bucket) throw new Error("PHOTO_UPLOAD_BUCKET is not set");
-
-    this.bucket = bucket;
-    this.client = new S3Client({ region: process.env.AWS_REGION ?? "us-east-1" });
+  constructor(private readonly config: PhotoStorageConfig = photoStorageConfigFromEnv()) {
+    this.client = new S3Client({
+      region: config.region,
+      ...(config.endpoint ? { endpoint: config.endpoint, forcePathStyle: true } : {}),
+    });
   }
 
   async createUploadUrl(userId: string, contentType: string): Promise<PhotoUploadUrl> {
     const key = buildPhotoKey(userId, contentType);
 
     const command = new PutObjectCommand({
-      Bucket: this.bucket,
+      Bucket: this.config.bucket,
       Key: key,
       ContentType: contentType,
     });
-    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn: UPLOAD_URL_EXPIRY_SECONDS });
+    const signedUrl = await getSignedUrl(this.client, command, { expiresIn: UPLOAD_URL_EXPIRY_SECONDS });
 
+    if (!this.config.endpoint) {
+      return { uploadUrl: signedUrl, publicUrl: `https://${this.config.bucket}.s3.amazonaws.com/${key}` };
+    }
+
+    // swap the internal endpoint's origin for the public one, keeping path and signature intact
+    const signed = new URL(signedUrl);
     return {
-      uploadUrl,
-      publicUrl: `https://${this.bucket}.s3.amazonaws.com/${key}`,
+      uploadUrl: `${this.config.publicBaseUrl}${signed.pathname}${signed.search}`,
+      publicUrl: `${this.config.publicBaseUrl}/${this.config.bucket}/${key}`,
     };
   }
 }
