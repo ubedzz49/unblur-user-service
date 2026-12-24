@@ -1,6 +1,6 @@
 import { buildApp } from "./app.js";
 import { RedisOtpStore, buildRedisClient } from "./otp/redis-store.js";
-import { SendgridEmailSender } from "./email/sendgrid-sender.js";
+import { createEmailSender } from "./email/brevo-sender.js";
 import { buildDbPool } from "./db/pool.js";
 import { runMigrations } from "./db/migrate.js";
 import { PostgresUserRepository } from "./users/postgres-repository.js";
@@ -45,7 +45,7 @@ runMigrations(dbPool)
 
     const app = buildApp(
       new RedisOtpStore(buildRedisClient()),
-      new SendgridEmailSender(),
+      createEmailSender(),
       new PostgresUserRepository(dbPool),
       new S3PhotoUploadUrlProvider(),
       new PostgresExpertiseRepository(dbPool),
