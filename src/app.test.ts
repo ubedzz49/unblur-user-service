@@ -78,14 +78,18 @@ describe("OTP auth flow", () => {
   // a brand-new, unrelated regular-user account and logging the admin in as *that* instead --
   // landing them on /feed with zero indication anything had gone wrong. From the outside that's
   // indistinguishable from "I can't log into the admin dashboard".
-  it("rejects otp/send for an identifier that belongs to an admin account, with an actionable message", async () => {
+  it("rejects otp/send for an admin username with the same answer as any other username", async () => {
     const adminUsersRepo = new InMemoryAdminUsersRepository();
     await adminUsersRepo.create({ username: "ops-admin", passwordHash: "irrelevant", role: "admin" });
     const app = buildApp(undefined, undefined, undefined, undefined, undefined, undefined, undefined, adminUsersRepo);
 
-    const res = await app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "ops-admin" } });
-    expect(res.statusCode).toBe(400);
-    expect(res.json().error).toMatch(/use a password/i);
+    const admin = await app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "ops-admin" } });
+    const nobody = await app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "no-such-admin" } });
+    expect(admin.statusCode).toBe(400);
+    expect(admin.json().error).toMatch(/use a password/i);
+    // nothing tells an existing admin username apart from a made-up one
+    expect(nobody.statusCode).toBe(admin.statusCode);
+    expect(nobody.json()).toEqual(admin.json());
   });
 
   it("rejects otp/verify for an admin identifier even if an otp was somehow issued for it", async () => {
@@ -1903,6 +1907,17 @@ describe("admin endpoints", () => {
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ username: "newadmin", role: "admin" });
       expect(res.json().passwordHash).toBeUndefined();
+    });
+
+    it("rejects a phone-shaped admin username, so it can never collide with a login code identifier", async () => {
+      const app = buildApp();
+      const res = await app.inject({
+        method: "POST",
+        url: "/admin/admin-users",
+        headers: { authorization: `Bearer ${superadminToken()}` },
+        payload: { username: "+91 98765 43210", password: "supersecret1", role: "admin" },
+      });
+      expect(res.statusCode).toBe(400);
     });
 
     it("rejects an email-shaped admin username", async () => {

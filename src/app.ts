@@ -113,6 +113,12 @@ const DEFAULT_ADMIN_LIST_LIMIT = 50;
 const MAX_ADMIN_LIST_LIMIT = 200;
 
 const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
+// a phone number: digits with an optional leading +, spaces or dashes allowed between them
+const PHONE_PATTERN = /^\+?\d[\d\s-]{5,18}\d$/;
+// Codes only go to a phone or an email. Anything else (a username, say) gets this same answer
+// whether or not an account by that name exists, so the login form can't be used to find out
+// which admin usernames exist.
+const NOT_PHONE_OR_EMAIL = "Enter a phone number or an email address. Signing in with a username? Use \"Use a password\" instead.";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // one calendar day -- anything above this in a single increment is clearly bogus input,
@@ -273,18 +279,12 @@ export function buildApp(
       return reply.code(400).send({ error: "identifier is required" });
     }
 
-    // Admin/superadmin accounts (Version 9 RBAC, admin_users table) have no OTP flow at all --
-    // they're a separate auth realm, password-only by design. Without this check, an admin
-    // typing their username into the default OTP login tab would silently fall through to
-    // findOrCreateByIdentifier() in /auth/otp/verify and get a brand-new, garbage regular-user
-    // account created for them (their username treated as a bogus "phone number"), landing them
-    // on the normal feed with no indication anything went wrong -- which is exactly what "I can't
-    // log into the admin dashboard" looks like from the outside. Reject early instead, with a
-    // message that actually points at the fix.
-    const adminAccount = await adminUsersRepository.findByUsername(identifier);
-    if (adminAccount) {
-      request.log.warn("otp send rejected: identifier belongs to an admin account");
-      return reply.code(400).send({ error: "Admin accounts sign in with a password, not a code -- use \"Use a password\" on the login page." });
+    // Admin accounts (admin_users) sign in with a username and password, never a code, and an
+    // admin username can be neither email- nor phone-shaped, so this also keeps a code from ever
+    // being issued for one (which used to create a stray user account for the admin).
+    if (!EMAIL_PATTERN.test(identifier) && !PHONE_PATTERN.test(identifier)) {
+      request.log.warn("otp send rejected: identifier is not a phone number or email");
+      return reply.code(400).send({ error: NOT_PHONE_OR_EMAIL });
     }
 
     const isEmail = EMAIL_PATTERN.test(identifier);
@@ -327,10 +327,9 @@ export function buildApp(
 
     // defense in depth -- /auth/otp/send already rejects admin identifiers before an otp is ever
     // issued for one, but verify shouldn't rely solely on send having been called first
-    const adminAccount = await adminUsersRepository.findByUsername(identifier);
-    if (adminAccount) {
-      request.log.warn("otp verify rejected: identifier belongs to an admin account");
-      return reply.code(400).send({ error: "Admin accounts sign in with a password, not a code -- use \"Use a password\" on the login page." });
+    if (!EMAIL_PATTERN.test(identifier) && !PHONE_PATTERN.test(identifier)) {
+      request.log.warn("otp verify rejected: identifier is not a phone number or email");
+      return reply.code(400).send({ error: NOT_PHONE_OR_EMAIL });
     }
 
     const result = await otpService.verify(identifier, otp);
@@ -1010,10 +1009,10 @@ export function buildApp(
     if (role !== "admin" && role !== "superadmin") {
       return reply.code(400).send({ error: "role must be admin or superadmin" });
     }
-    if (EMAIL_PATTERN.test(username.trim())) {
-      // admin usernames must never be email-shaped -- that's exactly what keeps a real user's
-      // identifier from ever colliding with an admin account at login time
-      return reply.code(400).send({ error: "username must not look like an email address" });
+    if (EMAIL_PATTERN.test(username.trim()) || PHONE_PATTERN.test(username.trim())) {
+      // admin usernames must never be email- or phone-shaped -- that's exactly what keeps a real
+      // user's identifier from ever colliding with an admin account at login time
+      return reply.code(400).send({ error: "username must not look like an email address or a phone number" });
     }
 
     const existing = await adminUsersRepository.findByUsername(username.trim());
