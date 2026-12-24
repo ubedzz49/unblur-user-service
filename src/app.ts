@@ -439,6 +439,11 @@ export function buildApp(
 
     const { name, photoUrl, bio, aiNotesAndTranscriptsEnabled, username } = request.body ?? {};
 
+    if (photoUrl !== undefined && (typeof photoUrl !== "string" || !photoUploadUrlProvider.isOwnPhotoUrl(userId, photoUrl))) {
+      request.log.warn({ userId }, "profile update rejected: photoUrl is not one of this user's uploads");
+      return reply.code(400).send({ error: "photoUrl must be a photo uploaded through /users/me/photo-upload-url" });
+    }
+
     if (username !== undefined) {
       if (!USERNAME_PATTERN.test(username)) {
         request.log.warn({ userId }, "profile update rejected: invalid username format");
