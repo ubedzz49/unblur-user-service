@@ -33,6 +33,9 @@ export class S3PhotoUploadUrlProvider implements PhotoUploadUrlProvider {
   constructor(private readonly config: PhotoStorageConfig = photoStorageConfigFromEnv()) {
     this.client = new S3Client({
       region: config.region,
+      // by default the SDK signs a CRC32 of the (empty) body into presigned PUT URLs, so every
+      // real upload then fails with BadDigest; only add checksums where an operation needs one
+      requestChecksumCalculation: "WHEN_REQUIRED",
       ...(config.endpoint ? { endpoint: config.endpoint, forcePathStyle: true } : {}),
     });
   }
