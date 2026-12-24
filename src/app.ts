@@ -4,7 +4,15 @@ import { OtpStore, InMemoryOtpStore } from "./otp/store.js";
 import { OtpSendLimitError, OtpService } from "./otp/service.js";
 import { signAuthToken, verifyAuthToken } from "./jwt.js";
 import { EmailSender, RecordingEmailSender } from "./email/sender.js";
-import { UserRepository, InMemoryUserRepository, ProfileUpdate } from "./users/repository.js";
+import {
+  AGE_GROUPS,
+  FONT_THEMES,
+  InMemoryUserRepository,
+  PERSONAS,
+  ProfileUpdate,
+  THEMES,
+  UserRepository,
+} from "./users/repository.js";
 import {
   ALLOWED_CONTENT_TYPES,
   FakePhotoUploadUrlProvider,
@@ -436,7 +444,21 @@ export function buildApp(
     const userId = await requireAuth(request, reply);
     if (!userId) return;
 
-    const { name, photoUrl, bio, aiNotesAndTranscriptsEnabled, username } = request.body ?? {};
+    const { name, photoUrl, bio, aiNotesAndTranscriptsEnabled, username, ageGroup, persona, theme, fontTheme } =
+      request.body ?? {};
+
+    if (ageGroup !== undefined && !AGE_GROUPS.includes(ageGroup)) {
+      return reply.code(400).send({ error: `ageGroup must be one of ${AGE_GROUPS.join(", ")}` });
+    }
+    if (persona !== undefined && !PERSONAS.includes(persona)) {
+      return reply.code(400).send({ error: `persona must be one of ${PERSONAS.join(", ")}` });
+    }
+    if (theme !== undefined && theme !== null && !(THEMES as readonly string[]).includes(theme)) {
+      return reply.code(400).send({ error: `theme must be null or one of ${THEMES.join(", ")}` });
+    }
+    if (fontTheme !== undefined && fontTheme !== null && !(FONT_THEMES as readonly string[]).includes(fontTheme)) {
+      return reply.code(400).send({ error: `fontTheme must be null or one of ${FONT_THEMES.join(", ")}` });
+    }
 
     if (photoUrl !== undefined && (typeof photoUrl !== "string" || !photoUploadUrlProvider.isOwnPhotoUrl(userId, photoUrl))) {
       request.log.warn({ userId }, "profile update rejected: photoUrl is not one of this user's uploads");
@@ -462,6 +484,10 @@ export function buildApp(
       bio,
       aiNotesAndTranscriptsEnabled,
       username,
+      ageGroup,
+      persona,
+      theme,
+      fontTheme,
     });
     if (!updated) {
       request.log.warn({ userId }, "profile update failed: user not found");
