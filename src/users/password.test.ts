@@ -78,6 +78,47 @@ describe("password login and password management", () => {
     expect(res.json()).toEqual({ error: "invalid credentials" });
   });
 
+  it("locks an identifier out after 10 wrong passwords, even for the right one", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const user = await createUser(userRepo);
+    const hash = await bcrypt.hash("correct-horse-battery", 4);
+    userRepo.seedPassword(user.id, hash, false);
+
+    const app = buildApp(undefined, undefined, userRepo);
+    const login = (password: string) =>
+      app.inject({
+        method: "POST",
+        url: "/auth/password/login",
+        payload: { identifier: "student@example.com", password },
+      });
+
+    for (let i = 0; i < 10; i++) {
+      expect((await login("wrong-password")).statusCode).toBe(401);
+    }
+    const locked = await login("correct-horse-battery");
+    expect(locked.statusCode).toBe(429);
+  });
+
+  it("clears the failure count after a successful login", async () => {
+    const userRepo = new InMemoryUserRepository();
+    const user = await createUser(userRepo);
+    const hash = await bcrypt.hash("correct-horse-battery", 4);
+    userRepo.seedPassword(user.id, hash, false);
+
+    const app = buildApp(undefined, undefined, userRepo);
+    const login = (password: string) =>
+      app.inject({
+        method: "POST",
+        url: "/auth/password/login",
+        payload: { identifier: "student@example.com", password },
+      });
+
+    for (let i = 0; i < 9; i++) await login("wrong-password");
+    expect((await login("correct-horse-battery")).statusCode).toBe(200);
+    for (let i = 0; i < 9; i++) await login("wrong-password");
+    expect((await login("correct-horse-battery")).statusCode).toBe(200);
+  });
+
   it("rejects login for an unknown identifier with the same message", async () => {
     const userRepo = new InMemoryUserRepository();
     const app = buildApp(undefined, undefined, userRepo);
