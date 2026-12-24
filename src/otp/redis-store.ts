@@ -19,6 +19,13 @@ export class RedisOtpStore implements OtpStore {
   async del(key: string): Promise<void> {
     await this.client.del(key);
   }
+
+  async incr(key: string, ttlSeconds: number): Promise<number> {
+    const results = await this.client.multi().incr(key).expire(key, ttlSeconds, "NX").exec();
+    const [err, value] = results![0];
+    if (err) throw err;
+    return Number(value);
+  }
 }
 
 export function buildRedisClient(): Redis {

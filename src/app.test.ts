@@ -122,6 +122,29 @@ describe("OTP auth flow", () => {
   });
 });
 
+describe("OTP brute-force limits", () => {
+  it("returns 429 after too many wrong codes and refuses the right one afterwards", async () => {
+    const app = buildApp();
+    const sendRes = await app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "+915555555555" } });
+    const { otp } = sendRes.json();
+    const wrong = otp === "000000" ? "111111" : "000000";
+    const verify = (code: string) =>
+      app.inject({ method: "POST", url: "/auth/otp/verify", payload: { identifier: "+915555555555", otp: code } });
+
+    for (let i = 0; i < 4; i++) expect((await verify(wrong)).statusCode).toBe(401);
+    expect((await verify(wrong)).statusCode).toBe(429);
+    expect((await verify(otp)).statusCode).toBe(401);
+  });
+
+  it("returns 429 once an identifier has asked for too many codes", async () => {
+    const app = buildApp();
+    const send = () => app.inject({ method: "POST", url: "/auth/otp/send", payload: { identifier: "+914444444444" } });
+    for (let i = 0; i < 5; i++) expect((await send()).statusCode).toBe(200);
+
+    expect((await send()).statusCode).toBe(429);
+  });
+});
+
 describe("OTP via email", () => {
   beforeAll(() => {
     process.env.JWT_SECRET = "test-secret";
