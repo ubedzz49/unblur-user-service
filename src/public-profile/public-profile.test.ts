@@ -119,6 +119,13 @@ describe("public communication profile", () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it("does not let under-13s share answer clips", async () => {
+    const { app, auth } = await setup();
+    await app.inject({ method: "PATCH", url: "/users/me", headers: auth, payload: { ageGroup: "under13" } });
+    const res = await app.inject({ method: "PATCH", url: "/users/me", headers: auth, payload: { answerClipsEnabled: true } });
+    expect(res.statusCode).toBe(400);
+  });
+
   it("validates the sharing switches", async () => {
     const { app, auth } = await setup();
     const res = await app.inject({ method: "PATCH", url: "/users/me", headers: auth, payload: { answerClipsEnabled: "yes" } });

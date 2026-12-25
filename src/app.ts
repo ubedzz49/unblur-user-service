@@ -488,6 +488,10 @@ export function buildApp(
     if (publicProfileEnabled === true && (ageGroup ?? before?.ageGroup) === "under13") {
       return reply.code(400).send({ error: "public profiles are not available for under-13s" });
     }
+    // a session recording shared with strangers is not something an under-13's account offers either
+    if (answerClipsEnabled === true && (ageGroup ?? before?.ageGroup) === "under13") {
+      return reply.code(400).send({ error: "answer clips are not available for under-13s" });
+    }
 
     if (ageGroup !== undefined && !AGE_GROUPS.includes(ageGroup)) {
       return reply.code(400).send({ error: `ageGroup must be one of ${AGE_GROUPS.join(", ")}` });
@@ -995,6 +999,8 @@ export function buildApp(
         email: u.email,
         name: u.name,
         aiNotesAndTranscriptsEnabled: u.aiNotesAndTranscriptsEnabled,
+        answerClipsEnabled: u.answerClipsEnabled,
+        ageGroup: u.ageGroup,
       }));
     return reply.send({ users });
   });
