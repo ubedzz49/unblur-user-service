@@ -20,6 +20,8 @@ interface UserRow {
   photo_url: string | null;
   bio: string | null;
   ai_notes_and_transcripts_enabled: boolean;
+  answer_clips_enabled: boolean;
+  public_profile_enabled: boolean;
   blocked_at: string | null;
   created_at: string;
   age_group: AgeGroup | null;
@@ -38,6 +40,8 @@ function toUser(row: UserRow): User {
     photoUrl: row.photo_url,
     bio: row.bio,
     aiNotesAndTranscriptsEnabled: row.ai_notes_and_transcripts_enabled,
+    answerClipsEnabled: row.answer_clips_enabled ?? false,
+    publicProfileEnabled: row.public_profile_enabled ?? false,
     blockedAt: row.blocked_at,
     createdAt: row.created_at,
     ageGroup: row.age_group ?? null,
@@ -96,6 +100,19 @@ export class PostgresUserRepository implements UserRepository {
     }
   }
 
+  async findByIds(ids: string[]): Promise<User[]> {
+    if (ids.length === 0) return [];
+    const result = await this.pool.query<UserRow>("SELECT * FROM users WHERE id = ANY($1::uuid[])", [ids]);
+    return result.rows.map(toUser);
+  }
+
+  async findByUsername(username: string): Promise<User | null> {
+    // usernames are stored lowercase (USERNAME_PATTERN), so lowering the input keeps this on
+    // the unique index instead of a lower(username) scan
+    const result = await this.pool.query<UserRow>("SELECT * FROM users WHERE username = lower($1)", [username]);
+    return result.rows.length > 0 ? toUser(result.rows[0]) : null;
+  }
+
   async findById(id: string): Promise<User | null> {
     const result = await this.pool.query<UserRow>("SELECT * FROM users WHERE id = $1", [id]);
     return result.rows.length > 0 ? toUser(result.rows[0]) : null;
@@ -113,6 +130,8 @@ export class PostgresUserRepository implements UserRepository {
          persona = COALESCE($8, persona),
          theme = CASE WHEN $9::boolean THEN $10 ELSE theme END,
          font_theme = CASE WHEN $11::boolean THEN $12 ELSE font_theme END,
+         answer_clips_enabled = COALESCE($13, answer_clips_enabled),
+         public_profile_enabled = COALESCE($14, public_profile_enabled),
          updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -129,6 +148,8 @@ export class PostgresUserRepository implements UserRepository {
         update.theme ?? null,
         update.fontTheme !== undefined,
         update.fontTheme ?? null,
+        update.answerClipsEnabled ?? null,
+        update.publicProfileEnabled ?? null,
       ],
     );
     return result.rows.length > 0 ? toUser(result.rows[0]) : null;

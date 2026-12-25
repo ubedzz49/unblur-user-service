@@ -27,6 +27,24 @@ import {
 import { HttpMatchingClient, MatchingClient } from "./matching/client.js";
 import { InMemoryStatsRepository, StatsRepository } from "./stats/repository.js";
 import { requireInternalServiceToken } from "./internal-auth.js";
+import { requireAuth } from "./auth.js";
+import { Cache, InMemoryCache } from "./cache/cache.js";
+import { FakeGdStatsClient, GdStatsClient } from "./public-profile/gd-stats-client.js";
+import { PublicProfileService, registerPublicProfileRoutes } from "./public-profile/routes.js";
+import { InMemoryParentLinksRepository, ParentLinksRepository } from "./parents/repository.js";
+import { ChildActivitySource, FakeChildActivitySource } from "./parents/activity-client.js";
+import { ParentLinkService } from "./parents/service.js";
+import { registerParentLinkRoutes } from "./parents/routes.js";
+
+// The newer feature modules. Passed as one object (rather than more positional arguments) so a
+// test or index.ts sets only what it needs; anything left out gets an in-memory stand-in.
+export interface UserServiceModules {
+  cache?: Cache;
+  gdStatsClient?: GdStatsClient;
+  parentLinksRepository?: ParentLinksRepository;
+  childActivity?: ChildActivitySource;
+  now?: () => Date;
+}
 import { logger } from "./logger.js";
 import { AdminRole, AdminUsersRepository, InMemoryAdminUsersRepository } from "./admin/repository.js";
 import { AuditLogRepository, InMemoryAuditLogRepository } from "./admin/audit-log-repository.js";
@@ -161,24 +179,6 @@ function computeEligibility(stats: { minutesResolved: number; avgRating: number;
   };
 }
 
-async function requireAuth(request: FastifyRequest, reply: FastifyReply): Promise<string | undefined> {
-  const header = request.headers.authorization;
-  const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : undefined;
-  if (!token) {
-    request.log.warn("auth rejected: missing bearer token");
-    reply.code(401).send({ error: "missing bearer token" });
-    return undefined;
-  }
-
-  try {
-    return verifyAuthToken(token).sub;
-  } catch (err) {
-    request.log.warn({ err }, "auth rejected: invalid or expired token");
-    reply.code(401).send({ error: "invalid or expired token" });
-    return undefined;
-  }
-}
-
 // this service verifies the JWT itself (it's the one that signs them), so the admin check reads
 // the role claim directly off the token rather than trusting a gateway-forwarded header the way
 // every other service's admin routes do. superadmin is a strictly higher tier than admin
@@ -251,6 +251,7 @@ export function buildApp(
   auditLogRepository: AuditLogRepository = new InMemoryAuditLogRepository(),
   gatewayClient: GatewayClient = new FakeGatewayClient(),
   logLevelClient: LogLevelClient = new FakeLogLevelClient(),
+  modules: UserServiceModules = {},
 ): FastifyInstance {
   // request/response logging is off during tests to keep test output readable -- level
   // otherwise configurable via LOG_LEVEL (info by default) and mutable at runtime, see
@@ -279,6 +280,25 @@ export function buildApp(
   const otpService = new OtpService(otpStore);
 
   app.get("/healthz", async () => ({ status: "ok" }));
+
+  const publicProfiles = new PublicProfileService({
+    userRepository,
+    statsRepository,
+    expertiseRepository,
+    gdStatsClient: modules.gdStatsClient ?? new FakeGdStatsClient(),
+    cache: modules.cache ?? new InMemoryCache(),
+    now: modules.now,
+  });
+  registerPublicProfileRoutes(app, publicProfiles);
+  registerParentLinkRoutes(
+    app,
+    new ParentLinkService(
+      modules.parentLinksRepository ?? new InMemoryParentLinksRepository(),
+      userRepository,
+      modules.childActivity ?? new FakeChildActivitySource(),
+      modules.now,
+    ),
+  );
 
   app.post<{ Body: SendOtpBody }>("/auth/otp/send", async (request, reply) => {
     const { identifier } = request.body ?? {};
@@ -444,8 +464,30 @@ export function buildApp(
     const userId = await requireAuth(request, reply);
     if (!userId) return;
 
-    const { name, photoUrl, bio, aiNotesAndTranscriptsEnabled, username, ageGroup, persona, theme, fontTheme } =
-      request.body ?? {};
+    const {
+      name,
+      photoUrl,
+      bio,
+      aiNotesAndTranscriptsEnabled,
+      answerClipsEnabled,
+      publicProfileEnabled,
+      username,
+      ageGroup,
+      persona,
+      theme,
+      fontTheme,
+    } = request.body ?? {};
+
+    for (const [field, value] of Object.entries({ answerClipsEnabled, publicProfileEnabled })) {
+      if (value !== undefined && typeof value !== "boolean") {
+        return reply.code(400).send({ error: `${field} must be true or false` });
+      }
+    }
+    const before = await userRepository.findById(userId);
+    // a public page is for a CV or an application; not something an under-13's account offers
+    if (publicProfileEnabled === true && (ageGroup ?? before?.ageGroup) === "under13") {
+      return reply.code(400).send({ error: "public profiles are not available for under-13s" });
+    }
 
     if (ageGroup !== undefined && !AGE_GROUPS.includes(ageGroup)) {
       return reply.code(400).send({ error: `ageGroup must be one of ${AGE_GROUPS.join(", ")}` });
@@ -483,6 +525,8 @@ export function buildApp(
       photoUrl,
       bio,
       aiNotesAndTranscriptsEnabled,
+      answerClipsEnabled,
+      publicProfileEnabled,
       username,
       ageGroup,
       persona,
@@ -493,6 +537,8 @@ export function buildApp(
       request.log.warn({ userId }, "profile update failed: user not found");
       return reply.code(404).send({ error: "user not found" });
     }
+    // the public page shows name, photo and bio, and lives at the username: drop both cached copies
+    await publicProfiles.forget(before?.username, updated.username);
     request.log.info(
       { userId, fieldsUpdated: Object.keys(request.body ?? {}) },
       "profile updated",
@@ -943,10 +989,8 @@ export function buildApp(
       return reply.code(400).send({ error: `userIds cannot exceed ${MAX_BULK_USER_IDS}` });
     }
 
-    const found = await Promise.all(userIds.map((id) => userRepository.findById(id)));
-    const users = found
-      .filter((u): u is NonNullable<typeof u> => u !== null)
-      .map((u) => ({
+    const found = await userRepository.findByIds([...new Set(userIds)]);
+    const users = found.map((u) => ({
         id: u.id,
         email: u.email,
         name: u.name,

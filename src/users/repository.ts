@@ -9,6 +9,10 @@ export interface User {
   photoUrl: string | null;
   bio: string | null;
   aiNotesAndTranscriptsEnabled: boolean;
+  // helper consent to answer clips cut from their sessions
+  answerClipsEnabled: boolean;
+  // public communication profile at /p/<username>
+  publicProfileEnabled: boolean;
   blockedAt: string | null;
   createdAt: string;
   ageGroup: AgeGroup | null;
@@ -44,6 +48,8 @@ export interface ProfileUpdate {
   photoUrl?: string;
   bio?: string;
   aiNotesAndTranscriptsEnabled?: boolean;
+  answerClipsEnabled?: boolean;
+  publicProfileEnabled?: boolean;
   username?: string;
   ageGroup?: AgeGroup;
   persona?: Persona;
@@ -86,6 +92,9 @@ export interface UserRepository {
   findOrCreateByIdentifier(identifier: string, isEmail: boolean): Promise<FindOrCreateResult>;
   findById(id: string): Promise<User | null>;
   updateProfile(id: string, update: ProfileUpdate): Promise<User | null>;
+  findByUsername(username: string): Promise<User | null>;
+  // one query for many ids (missing ids are simply absent from the result)
+  findByIds(ids: string[]): Promise<User[]>;
   // identifier can be a username, email, or phone (tried in that order) -- same read-only
   // shape as findOrCreateByIdentifier's password fields, used by POST /auth/password/login
   findByIdentifierWithPassword(identifier: string): Promise<UserPasswordInfo | null>;
@@ -132,6 +141,8 @@ export class InMemoryUserRepository implements UserRepository {
       photoUrl: null,
       bio: null,
       aiNotesAndTranscriptsEnabled: false,
+      answerClipsEnabled: false,
+      publicProfileEnabled: false,
       ageGroup: null,
       persona: null,
       theme: null,
@@ -144,6 +155,15 @@ export class InMemoryUserRepository implements UserRepository {
     this.idsByUsername.set(username.toLowerCase(), id);
     this.passwordsById.set(id, { passwordHash: null, mustResetPassword: false });
     return { user, isNew: true };
+  }
+
+  async findByIds(ids: string[]): Promise<User[]> {
+    return ids.map((id) => this.usersById.get(id)).filter((u): u is User => u !== undefined);
+  }
+
+  async findByUsername(username: string): Promise<User | null> {
+    const id = this.idsByUsername.get(username.toLowerCase());
+    return id ? (this.usersById.get(id) ?? null) : null;
   }
 
   async findById(id: string): Promise<User | null> {
@@ -206,6 +226,8 @@ export class InMemoryUserRepository implements UserRepository {
       photoUrl: update.photoUrl ?? user.photoUrl,
       bio: update.bio ?? user.bio,
       aiNotesAndTranscriptsEnabled: update.aiNotesAndTranscriptsEnabled ?? user.aiNotesAndTranscriptsEnabled,
+      answerClipsEnabled: update.answerClipsEnabled ?? user.answerClipsEnabled,
+      publicProfileEnabled: update.publicProfileEnabled ?? user.publicProfileEnabled,
       username: update.username ?? user.username,
       ageGroup: update.ageGroup ?? user.ageGroup,
       persona: update.persona ?? user.persona,
