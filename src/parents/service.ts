@@ -95,11 +95,11 @@ export class ParentLinkService {
   }
 
   async listChildren(parentUserId: string): Promise<LinkView[]> {
-    return Promise.all((await this.links.listByParent(parentUserId)).map((l) => this.view(l)));
+    return this.views(await this.links.listByParent(parentUserId));
   }
 
   async listParents(childUserId: string): Promise<LinkView[]> {
-    return Promise.all((await this.links.listByChild(childUserId)).map((l) => this.view(l)));
+    return this.views(await this.links.listByChild(childUserId));
   }
 
   async setMonthlyLimit(parentUserId: string, linkId: string, limitCents: number | null): Promise<LinkView> {
@@ -156,13 +156,17 @@ export class ParentLinkService {
   }
 
   private async view(link: ParentLink): Promise<LinkView> {
-    const [parent, child] = await Promise.all([this.person(link.parentUserId), this.person(link.childUserId)]);
-    return { ...link, parent, child };
+    return (await this.views([link]))[0];
   }
 
-  private async person(id: string): Promise<PersonSummary | null> {
-    const user = await this.users.findById(id);
-    return user ? { id: user.id, username: user.username, name: user.name, photoUrl: user.photoUrl } : null;
+  // everyone on every link in one query, not two lookups per link
+  private async views(links: ParentLink[]): Promise<LinkView[]> {
+    if (links.length === 0) return [];
+    const ids = [...new Set(links.flatMap((l) => [l.parentUserId, l.childUserId]))];
+    const people = new Map(
+      (await this.users.findByIds(ids)).map((u) => [u.id, { id: u.id, username: u.username, name: u.name, photoUrl: u.photoUrl } as PersonSummary]),
+    );
+    return links.map((l) => ({ ...l, parent: people.get(l.parentUserId) ?? null, child: people.get(l.childUserId) ?? null }));
   }
 
   private async names(ids: string[]): Promise<Map<string, string>> {
