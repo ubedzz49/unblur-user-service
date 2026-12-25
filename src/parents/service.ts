@@ -78,14 +78,20 @@ export class ParentLinkService {
 
   async acceptInvite(parentUserId: string, rawCode: string): Promise<LinkView> {
     const code = rawCode.trim().toUpperCase().replace(/[\s-]/g, "");
-    const invite = code ? await this.links.takeInvite(code) : null;
-    if (!invite || new Date(invite.expiresAt).getTime() <= this.now().getTime()) {
-      throw new ParentLinkError(404, "that code is wrong or has expired; ask for a new one");
-    }
+    const gone = () => new ParentLinkError(404, "that code is wrong or has expired; ask for a new one");
+    // check everything before using the code up: a refused attempt (the child typing their own
+    // code, a learner who already has two parents) must leave it working for the real parent
+    const invite = code ? await this.links.findInvite(code) : null;
+    if (!invite || new Date(invite.expiresAt).getTime() <= this.now().getTime()) throw gone();
     if (invite.childUserId === parentUserId) throw new ParentLinkError(400, "you can't link your own account as your parent");
     if ((await this.links.listByChild(invite.childUserId)).length >= MAX_PARENTS_PER_CHILD) {
       throw new ParentLinkError(409, `this learner already has ${MAX_PARENTS_PER_CHILD} parents linked`);
     }
+    if ((await this.links.listByParent(parentUserId)).some((l) => l.childUserId === invite.childUserId)) {
+      throw new ParentLinkError(409, "you are already linked to this learner");
+    }
+    // one use only: whoever deletes it first links, anyone racing them gets the same 404
+    if (!(await this.links.takeInvite(code))) throw gone();
     try {
       return await this.view(await this.links.createLink(parentUserId, invite.childUserId));
     } catch (err) {
