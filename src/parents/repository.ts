@@ -24,6 +24,8 @@ export interface ParentLinksRepository {
   // replaces any earlier code the child made, so only one code is ever live per child
   saveInvite(invite: ParentInvite): Promise<void>;
   // returns the invite and deletes it, so a code works once
+  findInvite(code: string): Promise<ParentInvite | null>;
+  // removes the code and returns it, or null if someone else used it first
   takeInvite(code: string): Promise<ParentInvite | null>;
   createLink(parentUserId: string, childUserId: string): Promise<ParentLink>;
   findById(id: string): Promise<ParentLink | null>;
@@ -40,6 +42,10 @@ export class InMemoryParentLinksRepository implements ParentLinksRepository {
   async saveInvite(invite: ParentInvite): Promise<void> {
     for (const [code, existing] of this.invites) if (existing.childUserId === invite.childUserId) this.invites.delete(code);
     this.invites.set(invite.code, invite);
+  }
+
+  async findInvite(code: string): Promise<ParentInvite | null> {
+    return this.invites.get(code) ?? null;
   }
 
   async takeInvite(code: string): Promise<ParentInvite | null> {
@@ -116,6 +122,14 @@ export class PostgresParentLinksRepository implements ParentLinksRepository {
        ON CONFLICT (child_user_id) DO UPDATE SET code = EXCLUDED.code, expires_at = EXCLUDED.expires_at, created_at = now()`,
       [invite.code, invite.childUserId, invite.expiresAt],
     );
+  }
+
+  async findInvite(code: string): Promise<ParentInvite | null> {
+    const { rows } = await this.pool.query<{ code: string; child_user_id: string; expires_at: Date }>(
+      "SELECT code, child_user_id, expires_at FROM parent_invites WHERE code = $1",
+      [code],
+    );
+    return rows[0] ? { code: rows[0].code, childUserId: rows[0].child_user_id, expiresAt: rows[0].expires_at.toISOString() } : null;
   }
 
   async takeInvite(code: string): Promise<ParentInvite | null> {
