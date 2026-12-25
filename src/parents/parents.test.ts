@@ -94,6 +94,13 @@ describe("parent links", () => {
     expect((await link(app, child, parent)).statusCode).toBe(409);
   });
 
+  it("keeps the code working after a refused attempt, so the real parent can still use it", async () => {
+    const { app, child, parent } = await setup();
+    const { code } = (await app.inject({ method: "POST", url: "/users/me/parent-invite", headers: child.auth })).json();
+    expect((await app.inject({ method: "POST", url: "/users/me/children", headers: child.auth, payload: { code } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/users/me/children", headers: parent.auth, payload: { code } })).statusCode).toBe(201);
+  });
+
   it("allows at most two parents", async () => {
     const { app, child, parent, person } = await setup();
     await link(app, child, parent);
