@@ -15,6 +15,7 @@ import { PostgresAuditLogRepository } from "./admin/postgres-audit-log-repositor
 import { HttpGatewayClient } from "./admin/gateway-client.js";
 import { HttpLogLevelClient } from "./admin/log-level-client.js";
 import { RedisCache } from "./cache/cache.js";
+import { CachedExpertiseRepository } from "./expertise/cached-repository.js";
 import { HttpGdStatsClient } from "./public-profile/gd-stats-client.js";
 import { PostgresParentLinksRepository } from "./parents/repository.js";
 import { HttpChildActivitySource } from "./parents/activity-client.js";
@@ -48,12 +49,13 @@ runMigrations(dbPool)
     await seedFixedAdminIfConfigured(adminUsersRepository);
 
     const redis = buildRedisClient();
+    const cache = new RedisCache(redis);
     const app = buildApp(
       new RedisOtpStore(redis),
       createEmailSender(),
       new PostgresUserRepository(dbPool),
       new S3PhotoUploadUrlProvider(),
-      new PostgresExpertiseRepository(dbPool),
+      new CachedExpertiseRepository(new PostgresExpertiseRepository(dbPool), cache),
       new HttpMatchingClient(),
       new PostgresStatsRepository(dbPool),
       adminUsersRepository,
@@ -61,7 +63,7 @@ runMigrations(dbPool)
       new HttpGatewayClient(),
       new HttpLogLevelClient(),
       {
-        cache: new RedisCache(redis),
+        cache,
         gdStatsClient: new HttpGdStatsClient(),
         parentLinksRepository: new PostgresParentLinksRepository(dbPool),
         childActivity: new HttpChildActivitySource(),
