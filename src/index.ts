@@ -14,6 +14,10 @@ import { PostgresAdminUsersRepository } from "./admin/postgres-repository.js";
 import { PostgresAuditLogRepository } from "./admin/postgres-audit-log-repository.js";
 import { HttpGatewayClient } from "./admin/gateway-client.js";
 import { HttpLogLevelClient } from "./admin/log-level-client.js";
+import { RedisCache } from "./cache/cache.js";
+import { HttpGdStatsClient } from "./public-profile/gd-stats-client.js";
+import { PostgresParentLinksRepository } from "./parents/repository.js";
+import { HttpChildActivitySource } from "./parents/activity-client.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const dbPool = buildDbPool();
@@ -43,8 +47,9 @@ runMigrations(dbPool)
     const adminUsersRepository = new PostgresAdminUsersRepository(dbPool);
     await seedFixedAdminIfConfigured(adminUsersRepository);
 
+    const redis = buildRedisClient();
     const app = buildApp(
-      new RedisOtpStore(buildRedisClient()),
+      new RedisOtpStore(redis),
       createEmailSender(),
       new PostgresUserRepository(dbPool),
       new S3PhotoUploadUrlProvider(),
@@ -55,6 +60,12 @@ runMigrations(dbPool)
       new PostgresAuditLogRepository(dbPool),
       new HttpGatewayClient(),
       new HttpLogLevelClient(),
+      {
+        cache: new RedisCache(redis),
+        gdStatsClient: new HttpGdStatsClient(),
+        parentLinksRepository: new PostgresParentLinksRepository(dbPool),
+        childActivity: new HttpChildActivitySource(),
+      },
     );
 
     return app.listen({ port, host: "0.0.0.0" }).then(() => app.log.info({ port }, "user-service listening"));
