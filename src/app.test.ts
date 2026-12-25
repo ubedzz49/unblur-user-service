@@ -1134,8 +1134,8 @@ describe("POST /internal/users/bulk", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       users: [
-        { id: enabled.id, email: "poster@example.com", name: "Poster", aiNotesAndTranscriptsEnabled: true },
-        { id: disabled.id, email: "resolver@example.com", name: "Resolver", aiNotesAndTranscriptsEnabled: false },
+        { id: enabled.id, email: "poster@example.com", name: "Poster", aiNotesAndTranscriptsEnabled: true, answerClipsEnabled: false, ageGroup: null },
+        { id: disabled.id, email: "resolver@example.com", name: "Resolver", aiNotesAndTranscriptsEnabled: false, answerClipsEnabled: false, ageGroup: null },
       ],
     });
   });
